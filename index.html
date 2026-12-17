@@ -8,8 +8,7 @@
     <title>Voedselbank Dagplanning Converter</title>
 
     <!-- SheetJS: bibliotheek voor Excelbestanden -->
-    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-
+    <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
     <style>
         body {
             font-family: Arial, sans-serif;
@@ -74,6 +73,14 @@
     <input type="file" id="excelFile" accept=".xlsx,.xls">
 
     <!-- Dag selecteren -->
+    <label for="type">Type:</label>
+
+    <select id="type">
+        <option value="dagplanning">Dagplanning</option>
+        <option value="sjd">SJD</option>
+    </select>
+
+    <!-- Dag selecteren -->
     <label for="dayOfWeek">Dag van de week:</label>
 
     <select id="dayOfWeek">
@@ -113,6 +120,7 @@
         // HTML-elementen ophalen
         const fileInput = document.getElementById("excelFile");
         const dayInput = document.getElementById("dayOfWeek");
+        const typeInput = document.getElementById("type")
         const saveButton = document.getElementById("saveButton");
         const output = document.getElementById("output");
 
@@ -124,6 +132,9 @@
         // Nieuwe verwerking starten wanneer bestand verandert
         fileInput.addEventListener("change", prepareExcel);
 
+        // Nieuwe verwerking starten wanneer bestand verandert
+        typeInput.addEventListener("change", prepareExcel);
+
         // Opnieuw verwerken wanneer dag verandert
         dayInput.addEventListener("change", prepareExcel);
 
@@ -133,6 +144,7 @@
         // ==========================================
 
         async function prepareExcel() {
+        const dagplanning = typeInput.value === "dagplanning" ? true : false;
 
             const currentBuild = ++buildNumber;
 
@@ -178,12 +190,19 @@
                 // GEGEVENS VERWERKEN
                 // ==========================================
 
-                const header = [
+                const header = dagplanning ? [
+                    "",
                     "nummer",
                     "Naam",
                     "Aantal",
                     "Pakket",
                     "Bericht voor uitgifte"
+                ] : [
+                    "nummer",
+                    "Naam",
+                    "Datum herintake",
+                    "Datum afspraak herintake",
+                    ""
                 ];
 
                 const newRows = [];
@@ -217,12 +236,19 @@
 
                         if (matchesDay) {
 
-                            newRows.push([
+                            newRows.push(dagplanning ? [
+                                "",
                                 row[0],   // Nummer
                                 row[1],   // Naam
                                 row[11],  // Aantal in de norm
                                 row[38],  // Pakket
                                 row[26]   // Bericht voor uitgifte
+                            ] : [
+                                row[0],   // Nummer
+                                row[1],   // Naam
+                                row[22],  // datum herintake
+                                row[23],  // datum afspraak herintake
+                                ""
                             ]);
 
                         }
@@ -238,16 +264,21 @@
 
                 const sortedRows = [...newRows].sort((a, b) => {
 
-                    // Eerste 5 tekens van de laatste kolom
-                    const valueA = String(a[4] ?? "").slice(0, 5);
-                    const valueB = String(b[4] ?? "").slice(0, 5);
+                    // Eerste 5 tekens van bericht voor uitgifte kolom
+                    // Eerste 9 tekens als er tussen haakjes een getal staat om de volgorde aan te duiden
+                    let valueA = (a[5] && a[5][6] && a[5][9] && a[5][6] === "(" && a[5][9] === ")") ? String(a[5] ?? "").slice(0, 9) : String(a[5] ?? "").slice(0, 5);
+                    let valueB = (b[5] && b[5][6] && b[5][9] && b[5][6] === "(" && b[5][9] === ")") ? String(b[5] ?? "").slice(0, 9) : String(b[5] ?? "").slice(0, 5);
 
+                    if (!dagplanning) {
+                        valueA = excelDateToJSDate(a[2]);
+                        valueB = excelDateToJSDate(b[2]);
+                    }
                     // Eerst sorteren op de eerste 5 tekens
-                    const primarySort = valueA.localeCompare(
+                    const primarySort = dagplanning ? valueA.localeCompare(
                         valueB,
                         "nl",
                         { numeric: true, sensitivity: "base" }
-                    );
+                    ) : (valueA - valueB)
 
                     // Bij gelijke waarden sorteren op kolom 2 (Naam)
                     if (primarySort === 0) {
@@ -258,14 +289,18 @@
                         );
                     }
 
+                    function excelDateToJSDate(excelDate) {
+                        return new Date(Math.round((excelDate - 25569) * 86400000));
+                    }
+
                     return primarySort;
 
                 });
 
 
                 // Resultaat controleren
-                console.log("Aantal regels:", sortedRows.length);
-                console.table(sortedRows);
+                // console.log("Aantal regels:", sortedRows.length);
+                // console.table(sortedRows);
 
 
                 // ==========================================
@@ -282,13 +317,58 @@
 
                 const lastColumnWidth = 30;
 
-                newWorksheet["!cols"] = [
+                newWorksheet["!cols"] = dagplanning ? [
+                    { wch: 8 },
                     { wch: 8 },              // Nummer
                     { wch: 25 },              // Naam
                     { wch: 6 },              // Aantal
                     { wch: 18 },              // Pakket
                     { wch: lastColumnWidth }  // Bericht voor uitgifte
+                ] : [
+                    { wch: 8 },
+                    { wch: 25 },              // Nummer
+                    { wch: 12 },              // Naam
+                    { wch: 12 },              // Aantal
+                    { wch: 12 }
                 ];
+
+                const range = XLSX.utils.decode_range(newWorksheet['!ref']);
+
+                for (let R = range.s.r; R <= range.e.r; R++) {
+                    for (let C = range.s.c; C <= range.e.c; C++) {
+                        const cell = XLSX.utils.encode_cell({ r: R, c: C });
+
+                        if (!newWorksheet[cell]) {
+                            newWorksheet[cell] = { t: 's', v: '' };
+                        }
+
+                        newWorksheet[cell].s = {
+                            ...newWorksheet[cell].s,
+                            border: {
+                                top: {
+                                    style: R === range.s.r ? 'thick' : 'thin',
+                                    color: { rgb: 'black' }
+                                },
+                                bottom: {
+                                    style: R === range.s.r ? 'thick' : 'thin',
+                                    color: { rgb: 'black' }
+                                },
+                                left: {
+                                    style: R === range.s.r && C === range.s.c ? 'thick' : 'thin',
+                                    color: { rgb: 'black' }
+                                },
+                                right: {
+                                    style: R === range.s.r && C === range.e.c ? 'thick' : 'thin',
+                                    color: { rgb: 'black' }
+                                }
+                            }
+                        };
+
+                        if (!dagplanning && R > range.s.r && [2, 3].includes(C)) {
+                            newWorksheet[cell].z = 'dd-mm-yyyy';
+                        }
+                    }
+                }
 
 
                 // ==========================================
@@ -311,7 +391,7 @@
                 const outputName =
                     file.name.replace(/\.[^/.]+$/, "") +
                     (inputDay !== "" ? "_" + inputDay : "") +
-                    "_converted.xlsx";
+                    "_converted" + (dagplanning ? "" : "SJD") + ".xlsx";
 
 
                 // ==========================================
